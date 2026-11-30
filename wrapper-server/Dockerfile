@@ -14,6 +14,10 @@
 
 # Build from the repository root, because the module depends on ../api:
 #   docker build -f wrapper-server/Dockerfile .
+#
+# Porch function pods use a copy-wrapper-server init container as UID/GID 65532 and
+# run: install -m 0555 /wrapper-server /wrapper-server-tools/wrapper-server
+# The binary below must be world-readable (0555), not 0500 owned by another UID.
 
 ARG GO_VERSION=1.26
 ARG ALPINE_VERSION=3
@@ -41,6 +45,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM ${DOCKERHUB_MIRROR}/alpine:${ALPINE_VERSION}
 RUN addgroup -g 10001 nonroot && \
     adduser -D -G nonroot -u 10001 nonroot
-COPY --from=build --chown=nonroot:nonroot --chmod=500 /out/wrapper-server /wrapper-server
+COPY --from=build --chown=nonroot:nonroot --chmod=555 /out/wrapper-server /wrapper-server
 USER nonroot:nonroot
 ENTRYPOINT ["/wrapper-server"]
