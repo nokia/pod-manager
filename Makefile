@@ -50,3 +50,7 @@ api/generate:
 generate: api/generate
 
 include make/docker.mk
+
+.PHONY: snapshot
+snapshot:
+	GORELEASER_CURRENT_TAG=v0.0.0 goreleaser release --snapshot --clean

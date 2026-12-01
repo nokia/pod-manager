@@ -17,8 +17,8 @@
 # wrapper-server/Dockerfile or "make images".
 
 # The binary is statically linked, so it can also be copied into other images.
-FROM alpine:3
+FROM alpine:3.24
 ARG TARGETPLATFORM
-COPY --chown=10001:10001 --chmod=500 ${TARGETPLATFORM}/wrapper-server /wrapper-server
+COPY --chown=root:root --chmod=555 ${TARGETPLATFORM}/wrapper-server /wrapper-server
 USER 10001:10001
 ENTRYPOINT ["/wrapper-server"]

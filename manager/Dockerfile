@@ -40,6 +40,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM ${DOCKERHUB_MIRROR}/alpine:${ALPINE_VERSION}
 RUN addgroup -g 10001 nonroot && \
     adduser -D -G nonroot -u 10001 nonroot
-COPY --from=build --chown=nonroot:nonroot --chmod=500 /out/pod-manager /pod-manager
+COPY --from=build --chown=root:root --chmod=555 /out/pod-manager /pod-manager
 USER nonroot:nonroot
 ENTRYPOINT ["/pod-manager"]

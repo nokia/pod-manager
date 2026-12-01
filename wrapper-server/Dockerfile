@@ -41,6 +41,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM ${DOCKERHUB_MIRROR}/alpine:${ALPINE_VERSION}
 RUN addgroup -g 10001 nonroot && \
     adduser -D -G nonroot -u 10001 nonroot
-COPY --from=build --chown=nonroot:nonroot --chmod=500 /out/wrapper-server /wrapper-server
+COPY --from=build --chown=root:root --chmod=555 /out/wrapper-server /wrapper-server
 USER nonroot:nonroot
 ENTRYPOINT ["/wrapper-server"]
