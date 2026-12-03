@@ -53,9 +53,14 @@ message EvaluateFunctionRequest {
   // Only set on the first message of the stream.
   string exec_path = 4;
 
+  // Metadata can be used to pass along additional key-value info about the evaluation.
+  // These values should be logged by the evaluator.
+  // Only set on the first message of the stream.
+  map<string, string> metadata = 5;
+
   // request_name is the metadata.name of the kpt.dev/v1alpha1 FunctionPodRequest
   // that this evaluation is bound to. Only set on the first message of the stream.
-  string request_name = 5;
+  string request_name = 6;
 }
 
 message EvaluateFunctionResponse {

@@ -61,6 +61,7 @@ func SendRequest(stream requestSender, req *EvaluateFunctionRequest) error {
 			msg.Image = req.GetImage()
 			msg.Tag = req.GetTag()
 			msg.ExecPath = req.GetExecPath()
+			msg.Metadata = req.GetMetadata()
 			msg.RequestName = req.GetRequestName()
 			first = false
 		}
@@ -91,6 +92,7 @@ func RecvRequest(stream requestReceiver) (*EvaluateFunctionRequest, error) {
 			out.Image = msg.GetImage()
 			out.Tag = msg.GetTag()
 			out.ExecPath = msg.GetExecPath()
+			out.Metadata = msg.GetMetadata()
 			out.RequestName = msg.GetRequestName()
 			first = false
 		}
