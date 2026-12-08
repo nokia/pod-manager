@@ -22,6 +22,7 @@ import (
 	"github.com/kptdev/pod-manager/api/consts"
 	fnreqv1alpha1 "github.com/kptdev/pod-manager/api/functionpodrequest/v1alpha1"
 	"github.com/kptdev/pod-manager/api/imageutil"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -39,11 +40,17 @@ func testImageKey(t *testing.T) string {
 	return key
 }
 
+func testScheme(t *testing.T) *runtime.Scheme {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	return scheme
+}
+
 func TestClaimControllerTryClaim(t *testing.T) {
 	const repo = testRepository
 	key := testImageKey(t)
-	scheme := runtime.NewScheme()
-	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	scheme := testScheme(t)
 
 	fr := &fnreqv1alpha1.FunctionPodRequest{
 		ObjectMeta: v1.ObjectMeta{
@@ -73,21 +80,20 @@ func TestClaimControllerTryClaim(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	require.NoError(t, c.tryClaim(ctx, fr))
+	assert.NoError(t, c.tryClaim(ctx, fr))
 
 	updated := &fnreqv1alpha1.FunctionPodRequest{}
-	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(fr), updated))
-	require.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseClaimed, updated.Status.Phase)
-	require.Equal(t, "pod-1", updated.Status.EvaluatorPodName)
-	require.Equal(t, int32(9446), updated.Status.EvaluatorPort)
-	require.Equal(t, "1.0.0", updated.Status.ResolvedVersion)
+	assert.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(fr), updated))
+	assert.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseClaimed, updated.Status.Phase)
+	assert.Equal(t, "pod-1", updated.Status.EvaluatorPodName)
+	assert.Equal(t, int32(9446), updated.Status.EvaluatorPort)
+	assert.Equal(t, "1.0.0", updated.Status.ResolvedVersion)
 }
 
 func TestClaimControllerClaimsEmptyPhase(t *testing.T) {
 	const repo = testRepository
 	key := testImageKey(t)
-	scheme := runtime.NewScheme()
-	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	scheme := testScheme(t)
 	fr := &fnreqv1alpha1.FunctionPodRequest{
 		ObjectMeta: v1.ObjectMeta{Name: "req-empty", Namespace: "ns", Labels: map[string]string{consts.LabelImageKey: key}},
 		Spec:       fnreqv1alpha1.FunctionPodRequestSpec{Image: repo + ":v0.1.5", VersionConstraint: "v0.1.5"},
@@ -97,17 +103,41 @@ func TestClaimControllerClaimsEmptyPhase(t *testing.T) {
 		Client: cl, Namespace: "ns", PodName: "pod-1", FunctionBaseName: "fn", ImageKey: key,
 		ResolvedVersion: "v0.1.5", GRPCPort: 9446,
 	}
-	require.NoError(t, c.tryClaim(context.Background(), fr))
+	assert.NoError(t, c.tryClaim(context.Background(), fr))
 	updated := &fnreqv1alpha1.FunctionPodRequest{}
-	require.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(fr), updated))
-	require.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseClaimed, updated.Status.Phase)
+	assert.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(fr), updated))
+	assert.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseClaimed, updated.Status.Phase)
+}
+
+func TestClaimControllerTryClaimRejectsClaimedByOtherPod(t *testing.T) {
+	const repo = testRepository
+	key := testImageKey(t)
+	scheme := testScheme(t)
+
+	fr := &fnreqv1alpha1.FunctionPodRequest{
+		ObjectMeta: v1.ObjectMeta{
+			Name:      "req-other",
+			Namespace: "ns",
+			Labels:    map[string]string{consts.LabelImageKey: key},
+		},
+		Spec: fnreqv1alpha1.FunctionPodRequestSpec{Image: repo + ":v1"},
+		Status: fnreqv1alpha1.FunctionPodRequestStatus{
+			Phase:            fnreqv1alpha1.FunctionPodRequestPhaseClaimed,
+			EvaluatorPodName: "pod-2",
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(fr).WithObjects(fr).Build()
+	c := &ClaimController{
+		Client: cl, Namespace: "ns", PodName: "pod-1", FunctionBaseName: "fn", ImageKey: key,
+		ResolvedVersion: "1.0.0", GRPCPort: 9446,
+	}
+	assert.ErrorIs(t, c.tryClaim(context.Background(), fr), errClaimedByOther)
 }
 
 func TestClaimControllerSkipsWrongVersion(t *testing.T) {
 	const repo = testRepository
 	key := testImageKey(t)
-	scheme := runtime.NewScheme()
-	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	scheme := testScheme(t)
 
 	fr := &fnreqv1alpha1.FunctionPodRequest{
 		ObjectMeta: v1.ObjectMeta{Name: "req-v2", Namespace: "ns", Labels: map[string]string{consts.LabelImageKey: key}},
@@ -122,12 +152,11 @@ func TestClaimControllerSkipsWrongVersion(t *testing.T) {
 		Client: cl, Namespace: "ns", PodName: "pod-1", FunctionBaseName: "fn", ImageKey: key,
 		ResolvedVersion: "1.0.0",
 	}
-	require.Error(t, c.tryClaim(context.Background(), fr))
+	assert.Error(t, c.tryClaim(context.Background(), fr))
 }
 
 func TestClaimControllerValidateEvalRequest(t *testing.T) {
-	scheme := runtime.NewScheme()
-	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	scheme := testScheme(t)
 
 	fr := &fnreqv1alpha1.FunctionPodRequest{
 		ObjectMeta: v1.ObjectMeta{Name: "req-b", Namespace: "ns"},
@@ -144,15 +173,14 @@ func TestClaimControllerValidateEvalRequest(t *testing.T) {
 	c := &ClaimController{Client: cl, Namespace: "ns", PodName: "pod-1"}
 	ctx := context.Background()
 
-	require.NoError(t, c.ValidateEvalRequest(ctx, "req-b"))
-	require.Error(t, c.ValidateEvalRequest(ctx, "missing"))
+	assert.NoError(t, c.ValidateEvalRequest(ctx, "req-b"))
+	assert.Error(t, c.ValidateEvalRequest(ctx, "missing"))
 }
 
 func TestAdoptClaimsOnStartup(t *testing.T) {
 	const repo = testRepository
 	key := testImageKey(t)
-	scheme := runtime.NewScheme()
-	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	scheme := testScheme(t)
 
 	fr := &fnreqv1alpha1.FunctionPodRequest{
 		ObjectMeta: v1.ObjectMeta{Name: "req-c", Namespace: "ns", Labels: map[string]string{consts.LabelImageKey: key}},
@@ -165,16 +193,16 @@ func TestAdoptClaimsOnStartup(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(fr).WithObjects(fr).Build()
 
 	c := &ClaimController{Client: cl, Namespace: "ns", PodName: "pod-1", ImageKey: key}
-	require.NoError(t, c.AdoptClaimsOnStartup(context.Background()))
-	require.NotNil(t, c.activeClaim)
-	require.Equal(t, "req-c", c.activeClaim.name)
+	assert.NoError(t, c.AdoptClaimsOnStartup(context.Background()))
+	if assert.NotNil(t, c.activeClaim) {
+		assert.Equal(t, "req-c", c.activeClaim.name)
+	}
 }
 
 func TestClaimGraceReleasesToCreated(t *testing.T) {
 	const repo = testRepository
 	key := testImageKey(t)
-	scheme := runtime.NewScheme()
-	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	scheme := testScheme(t)
 
 	fr := &fnreqv1alpha1.FunctionPodRequest{
 		ObjectMeta: v1.ObjectMeta{Name: "req-d", Namespace: "ns", Labels: map[string]string{consts.LabelImageKey: key}},
@@ -194,22 +222,21 @@ func TestClaimGraceReleasesToCreated(t *testing.T) {
 		ClaimGracePeriod: time.Millisecond,
 	}
 	ctx := context.Background()
-	require.NoError(t, c.tryClaim(ctx, fr))
+	assert.NoError(t, c.tryClaim(ctx, fr))
 	c.activeClaim = &activeClaimState{name: "req-d", claimedAt: time.Now().Add(-time.Hour)}
 
 	_, err := c.runClaimCycle(ctx)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	updated := &fnreqv1alpha1.FunctionPodRequest{}
-	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(fr), updated))
-	require.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseCreated, updated.Status.Phase)
-	require.Empty(t, updated.Status.EvaluatorPodName)
+	assert.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(fr), updated))
+	assert.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseCreated, updated.Status.Phase)
+	assert.Empty(t, updated.Status.EvaluatorPodName)
 }
 
 func TestRunClaimCycleDoesNotClaimAnotherRequestWhenItAlreadyHoldsOne(t *testing.T) {
 	const repo = testRepository
 	key := testImageKey(t)
-	scheme := runtime.NewScheme()
-	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	scheme := testScheme(t)
 
 	older := claimFixture(key, "fnreq-older", time.Now().Add(-time.Minute))
 	older.Status.Phase = fnreqv1alpha1.FunctionPodRequestPhaseClaimed
@@ -229,20 +256,21 @@ func TestRunClaimCycleDoesNotClaimAnotherRequestWhenItAlreadyHoldsOne(t *testing
 	}
 
 	_, err := c.runClaimCycle(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, older.Name, c.activeClaim.name)
+	assert.NoError(t, err)
+	if assert.NotNil(t, c.activeClaim) {
+		assert.Equal(t, older.Name, c.activeClaim.name)
+	}
 
 	storedNewer := &fnreqv1alpha1.FunctionPodRequest{}
-	require.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(newer), storedNewer))
-	require.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseCreated, storedNewer.Status.Phase)
-	require.Empty(t, storedNewer.Status.EvaluatorPodName)
+	assert.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(newer), storedNewer))
+	assert.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseCreated, storedNewer.Status.Phase)
+	assert.Empty(t, storedNewer.Status.EvaluatorPodName)
 }
 
 func TestRunClaimCycleStopsWhenTheFreshRequestIsAlreadyClaimedByThisPod(t *testing.T) {
 	const repo = testRepository
 	key := testImageKey(t)
-	scheme := runtime.NewScheme()
-	require.NoError(t, fnreqv1alpha1.AddToScheme(scheme))
+	scheme := testScheme(t)
 
 	older := claimFixture(key, "fnreq-older", time.Now().Add(-time.Minute))
 	newer := claimFixture(key, "fnreq-newer", time.Now())
@@ -271,12 +299,14 @@ func TestRunClaimCycleStopsWhenTheFreshRequestIsAlreadyClaimedByThisPod(t *testi
 	}
 
 	_, err := c.runClaimCycle(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, older.Name, c.activeClaim.name)
+	assert.NoError(t, err)
+	if assert.NotNil(t, c.activeClaim) {
+		assert.Equal(t, older.Name, c.activeClaim.name)
+	}
 
 	storedNewer := &fnreqv1alpha1.FunctionPodRequest{}
-	require.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(newer), storedNewer))
-	require.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseCreated, storedNewer.Status.Phase)
+	assert.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(newer), storedNewer))
+	assert.Equal(t, fnreqv1alpha1.FunctionPodRequestPhaseCreated, storedNewer.Status.Phase)
 }
 
 func claimFixture(imageKey, name string, created time.Time) *fnreqv1alpha1.FunctionPodRequest {

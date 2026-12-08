@@ -68,10 +68,11 @@ type activeClaimState struct {
 	evalStarted bool
 }
 
-const claimFieldOwner = "function-evaluator-pod"
-
 // errAlreadyHeld means this pod already owns the request, so this cycle must not claim another one.
 var errAlreadyHeld = errors.New("already claimed by this pod")
+
+// errClaimedByOther means another pod won the claim; try the next candidate.
+var errClaimedByOther = errors.New("claimed by another pod")
 
 // AdoptClaimsOnStartup recovers in-memory state from Claimed requests still owned by this pod.
 func (c *ClaimController) AdoptClaimsOnStartup(ctx context.Context) error {
@@ -180,6 +181,8 @@ func (c *ClaimController) runClaimCycle(ctx context.Context) (ctrl.Result, error
 			klog.InfoS("claimed FunctionPodRequest", "request", claimable[i].Name, "pod", c.PodName)
 			c.activeClaim = &activeClaimState{name: claimable[i].Name, claimedAt: now}
 			return ctrl.Result{}, nil
+		case errors.Is(err, errClaimedByOther):
+			continue
 		case apierrors.IsConflict(err):
 			// Lost race: normal, not an error (Decision 2 / study).
 			klog.InfoS("claim conflict", "request", claimable[i].Name, "namespace", claimable[i].Namespace, "pod", c.PodName)
@@ -287,21 +290,23 @@ func (c *ClaimController) tryClaim(ctx context.Context, req *fnreqv1alpha1.Funct
 		if err := c.Client.Get(ctx, key, fresh); err != nil {
 			return err
 		}
-		if fresh.Status.Phase == fnreqv1alpha1.FunctionPodRequestPhaseClaimed && fresh.Status.EvaluatorPodName == c.PodName {
-			return errAlreadyHeld
+		if fresh.Status.Phase == fnreqv1alpha1.FunctionPodRequestPhaseClaimed {
+			if fresh.Status.EvaluatorPodName == c.PodName {
+				return errAlreadyHeld
+			}
+			return errClaimedByOther
 		}
 		now := time.Now().UTC()
 		if reason := c.skipReason(fresh, now); reason != "" {
 			return fmt.Errorf("%s", reason)
 		}
-		base := fresh.DeepCopy()
 		fresh.Status.Phase = fnreqv1alpha1.FunctionPodRequestPhaseClaimed
 		fresh.Status.EvaluatorPodName = c.PodName
 		fresh.Status.EvaluatorPodIP = c.PodIP
 		fresh.Status.EvaluatorPort = c.GRPCPort
 		fresh.Status.ResolvedVersion = c.ResolvedVersion
 		fresh.Status.Message = ""
-		return c.Client.Status().Patch(ctx, fresh, client.MergeFrom(base), client.FieldOwner(claimFieldOwner))
+		return c.Client.Status().Update(ctx, fresh)
 	})
 }
 
@@ -315,14 +320,13 @@ func (c *ClaimController) releaseClaim(ctx context.Context, name string) error {
 		if fresh.Status.Phase != fnreqv1alpha1.FunctionPodRequestPhaseClaimed || fresh.Status.EvaluatorPodName != c.PodName {
 			return nil
 		}
-		base := fresh.DeepCopy()
 		fresh.Status.Phase = fnreqv1alpha1.FunctionPodRequestPhaseCreated
 		fresh.Status.EvaluatorPodName = ""
 		fresh.Status.EvaluatorPodIP = ""
 		fresh.Status.EvaluatorPort = 0
 		fresh.Status.ResolvedVersion = ""
 		fresh.Status.Message = ""
-		return c.Client.Status().Patch(ctx, fresh, client.MergeFrom(base), client.FieldOwner(claimFieldOwner))
+		return c.Client.Status().Update(ctx, fresh)
 	})
 }
 
